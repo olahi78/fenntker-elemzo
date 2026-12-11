@@ -34,7 +34,6 @@ if "last_prompt" not in st.session_state:
 if "last_mode" not in st.session_state:
     st.session_state.last_mode = ""
 
-# Segédfüggvény a Gemini válasz tiszta szöveggé alakításához
 def extract_text(raw_content):
     if isinstance(raw_content, str):
         return raw_content
@@ -61,10 +60,10 @@ with tab1:
     prompt = st.text_area(
         "Kérdés vagy részletes elemzési szempontok:",
         height=130,
-        placeholder="Pl.: Foglald össze a feltöltött dokumentumok alapján..."
+        placeholder="Pl.: Készíts részletes elemzést a fenntarthatósági stratégiáról a feltöltött dokumentumok alapján..."
     )
 
-    if st.button("1. Keresés a feltöltött dokumentumokban", type="primary"):
+    if st.button("1. Keresés és elemzés a dokumentumokban", type="primary"):
         st.session_state.no_match = False
         if not fenntker_API_Key:
             st.error("Hiányzik a `fenntker_API_Key` kulcs a Streamlit Secrets beállításokból!")
@@ -73,41 +72,50 @@ with tab1:
         elif not prompt.strip():
             st.warning("Írj be egy kérdést vagy elemzési szempontot!")
         else:
-            with st.spinner("Keresés és elemzés a dokumentumok alapján..."):
+            with st.spinner("Dokumentumok átvizsgálása és elemzés készítése..."):
                 k_val = 25 if mode == "Részletes elemző válasz / tanulmány" else 10
-                results_with_scores = st.session_state.vectorstore.similarity_search_with_score(prompt, k=k_val)
-                relevant_docs = [doc for doc, score in results_with_scores if score < 1.85]
+                relevant_docs = st.session_state.vectorstore.similarity_search(prompt, k=k_val)
 
-                if not relevant_docs:
+                context_text = "\n\n---\n\n".join(
+                    [f"FORRÁS: {d.metadata['source']}\nTARTALOM:\n{d.page_content}" for d in relevant_docs]
+                )
+
+                if mode == "Részletes elemző válasz / tanulmány":
+                    task_instruction = (
+                        "Készíts alapos, strukturált, több bekezdésből álló szakmai elemzést / tanulmányt (alcímekkel, összefüggések feltárásával) "
+                        "a megadott FORRÁSOK összes releváns információját felhasználva."
+                    )
+                else:
+                    task_instruction = "Adj tömör, pontos és lényegretörő választ a kérdésre kizárólag a FORRÁSOK alapján."
+
+                system_instruction = (
+                    "TE EGY SZAKÉRTŐ DOKUMENTUMELEMZŐ VAGY. KÖTELEZŐ SZABÁLYOK:\n"
+                    "1. KIZÁRÓLAG az alábbi 'FORRÁSOK' részben található adatokat és tényeket használhatod fel. Tilos külső tudást hozzátenni.\n"
+                    f"2. {task_instruction}\n"
+                    "3. MINDEN állítás vagy bekezdés végén tüntesd fel a pontos forrást szögletes zárójelben (pl. [fajlnev.pdf (3. oldal)]).\n"
+                    "4. KIZÁRÓLAG abban az esetben írd ki azt, hogy 'NINCS_ADAT_A_FORRASOKBAN', ha a források még érintőlegesen sem tartalmaznak semmilyen kapcsolódó információt a témához."
+                )
+
+                llm = ChatGoogleGenerativeAI(model=MODEL_NAME, google_api_key=fenntker_API_Key, temperature=0.0)
+                full_prompt = f"{system_instruction}\n\nFORRÁSOK:\n{context_text}\n\nFELADAT / KÉRDÉS:\n{prompt}"
+                
+                response = extract_text(llm.invoke(full_prompt).content)
+
+                if "NINCS_ADAT_A_FORRASOKBAN" in response:
                     st.session_state.no_match = True
                     st.session_state.last_prompt = prompt
                     st.session_state.last_mode = mode
                 else:
-                    context_text = "\n\n---\n\n".join(
-                        [f"FORRÁS AZONOSÍTÓ: {d.metadata['source']}\nTARTALOM:\n{d.page_content}" for d in relevant_docs]
-                    )
-                    system_instruction = (
-                        "TE EGY ZÁRT DOKUMENTUM-FELDOLGOZÓ RENDSZER VAGY. KÖTELEZŐ SZABÁLYOK:\n"
-                        "1. KIZÁRÓLAG az alábbi 'FORRÁSOK' blokkban szereplő tényeket használhatod fel. Tilos bármilyen külső tudást hozzátenni.\n"
-                        "2. Ha a kérdésre nincs meg a konkrét válasz a forrásokban, írd le pontosan és kizárólag ezt a kódot: 'NINCS_ADAT_A_FORRASOKBAN'\n"
-                        "3. Ha van válasz, MINDEN EGYES mondat vagy állítás végén tüntesd fel a pontos forrást szögletes zárójelben (pl. [fajlnev.pdf (3. oldal)])."
-                    )
-                    llm = ChatGoogleGenerativeAI(model=MODEL_NAME, google_api_key=fenntker_API_Key, temperature=0.0)
-                    full_prompt = f"{system_instruction}\n\nFELADAT MÓDJA: {mode}\n\nFORRÁSOK:\n{context_text}\n\nKÉRDÉS / ELEMZÉSI TÉMA:\n{prompt}"
-                    
-                    response = extract_text(llm.invoke(full_prompt).content)
-
-                    if "NINCS_ADAT_A_FORRASOKBAN" in response:
-                        st.session_state.no_match = True
-                        st.session_state.last_prompt = prompt
-                        st.session_state.last_mode = mode
-                    else:
-                        st.markdown(response)
+                    st.markdown(response)
+                    with st.expander("Felhasznált dokumentumrészletek megtekintése (ellenőrzéshez)"):
+                        for i, d in enumerate(relevant_docs, 1):
+                            st.markdown(f"**{i}. {d.metadata['source']}**")
+                            st.caption(d.page_content[:400] + "...")
 
     if st.session_state.no_match:
         st.warning(
             "**❌ Nincs találat a feltöltött dokumentumokban.**\n\n"
-            "A megadott fájlok nem tartalmaznak erre a kérdésre vonatkozó konkrét adatot. "
+            "A megadott fájlok nem tartalmaznak erre a kérdésre vonatkozó adatot. "
             "**Szeretnéd, hogy az AI a saját külső tudásából keresse meg a választ?**"
         )
         if st.button("🌐 Igen, keressen az AI külső tudásból"):
