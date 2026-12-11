@@ -11,7 +11,6 @@ from langchain_core.documents import Document
 
 st.set_page_config(page_title="Fenntker Forrásalapú Elemző", layout="wide")
 
-# API-kulcs beolvasása a Streamlit titkos tárolójából
 fenntker_API_Key = st.secrets.get("fenntker_API_Key", os.environ.get("fenntker_API_Key", ""))
 INDEX_DIR = "faiss_index"
 MODEL_NAME = "gemini-3.5-flash-lite"
@@ -34,6 +33,20 @@ if "last_prompt" not in st.session_state:
     st.session_state.last_prompt = ""
 if "last_mode" not in st.session_state:
     st.session_state.last_mode = ""
+
+# Segédfüggvény a Gemini válasz tiszta szöveggé alakításához
+def extract_text(raw_content):
+    if isinstance(raw_content, str):
+        return raw_content
+    if isinstance(raw_content, list):
+        parts = []
+        for item in raw_content:
+            if isinstance(item, dict) and "text" in item:
+                parts.append(item["text"])
+            elif isinstance(item, str):
+                parts.append(item)
+        return "".join(parts)
+    return str(raw_content)
 
 st.title("Dokumentumalapú Elemző és Tanulmányíró")
 
@@ -61,9 +74,9 @@ with tab1:
             st.warning("Írj be egy kérdést vagy elemzési szempontot!")
         else:
             with st.spinner("Keresés és elemzés a dokumentumok alapján..."):
-                k_val = 20 if mode == "Részletes elemző válasz / tanulmány" else 8
+                k_val = 25 if mode == "Részletes elemző válasz / tanulmány" else 10
                 results_with_scores = st.session_state.vectorstore.similarity_search_with_score(prompt, k=k_val)
-                relevant_docs = [doc for doc, score in results_with_scores if score < 1.45]
+                relevant_docs = [doc for doc, score in results_with_scores if score < 1.85]
 
                 if not relevant_docs:
                     st.session_state.no_match = True
@@ -81,7 +94,8 @@ with tab1:
                     )
                     llm = ChatGoogleGenerativeAI(model=MODEL_NAME, google_api_key=fenntker_API_Key, temperature=0.0)
                     full_prompt = f"{system_instruction}\n\nFELADAT MÓDJA: {mode}\n\nFORRÁSOK:\n{context_text}\n\nKÉRDÉS / ELEMZÉSI TÉMA:\n{prompt}"
-                    response = llm.invoke(full_prompt).content
+                    
+                    response = extract_text(llm.invoke(full_prompt).content)
 
                     if "NINCS_ADAT_A_FORRASOKBAN" in response:
                         st.session_state.no_match = True
@@ -104,7 +118,7 @@ with tab1:
                     "A válasz stílusát igazítsd a kért módhoz."
                 )
                 llm = ChatGoogleGenerativeAI(model=MODEL_NAME, google_api_key=fenntker_API_Key, temperature=0.2)
-                ext_response = llm.invoke(f"{system_instruction}\n\nMÓD: {st.session_state.last_mode}\n\nKÉRDÉS:\n{st.session_state.last_prompt}").content
+                ext_response = extract_text(llm.invoke(f"{system_instruction}\n\nMÓD: {st.session_state.last_mode}\n\nKÉRDÉS:\n{st.session_state.last_prompt}").content)
                 st.session_state.no_match = False
                 st.markdown(ext_response)
 
